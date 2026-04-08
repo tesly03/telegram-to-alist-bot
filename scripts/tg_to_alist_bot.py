@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import asyncio
-import json
 import mimetypes
 import os
 import time
@@ -14,8 +13,11 @@ API_ID = int(os.environ.get("TG_ALIST_API_ID", "0") or 0)
 API_HASH = os.environ.get("TG_ALIST_API_HASH", "").strip()
 SAVE_ROOT = Path(os.environ.get("TG_ALIST_SAVE_ROOT", "/opt/alist/data/temp/tg-videos")).resolve()
 ALIST_MOUNT_PATH = os.environ.get("TG_ALIST_MOUNT_PATH", "/本地/tg-videos").rstrip("/")
-BOT_SESSION = os.environ.get("TG_ALIST_BOT_SESSION", "/root/.local/share/tg-alist-bot/telethon-bot")
-USER_SESSION = os.environ.get("TG_ALIST_USER_SESSION", "/root/.local/share/tg-alist-userbot/session")
+BOT_SESSION = os.environ.get("TG_ALIST_BOT_SESSION", "./data/telethon-bot")
+POLL_LOCK_ENABLED = os.environ.get("TG_ALIST_SINGLE_TASK", "true").lower() != "false"
+ALLOWED_CHAT_IDS = {
+    x.strip() for x in os.environ.get("TG_ALIST_ALLOWED_CHAT_IDS", "").split(",") if x.strip()
+}
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".ts"}
 
 if not BOT_TOKEN:
@@ -25,10 +27,8 @@ if not API_ID or not API_HASH:
 
 SAVE_ROOT.mkdir(parents=True, exist_ok=True)
 Path(BOT_SESSION).parent.mkdir(parents=True, exist_ok=True)
-Path(USER_SESSION).parent.mkdir(parents=True, exist_ok=True)
 
 bot = TelegramClient(BOT_SESSION, API_ID, API_HASH)
-user = TelegramClient(USER_SESSION, API_ID, API_HASH)
 _download_lock = asyncio.Lock()
 
 
@@ -78,10 +78,8 @@ def human_size(num_bytes: float) -> str:
         size /= 1024
 
 
-async def download_via_backend(event, target: Path, status_msg):
-    # Use MTProto via Telethon instead of the official HTTP Bot API file endpoint.
-    # This avoids the previous getFile/file-bot HTTP 400 path.
-    total = getattr(event.file, 'size', None) or 0
+async def download_via_mtproto(event, target: Path, status_msg):
+    total = getattr(event.file, "size", None) or 0
     started = time.time()
     progress = {"last_edit": 0.0, "last_text": ""}
 
@@ -114,12 +112,18 @@ async def handler(event):
     if not event.is_private:
         return
 
+    chat_id = str(event.chat_id)
+    if ALLOWED_CHAT_IDS and chat_id not in ALLOWED_CHAT_IDS:
+        return
+
     text = (event.raw_text or "").strip()
     if text in {"/start", "/help"}:
+        white = "已启用" if ALLOWED_CHAT_IDS else "未启用"
         await event.reply(
-            "把视频或视频文件直接发给我，我会用用户号下载后放进 Alist：\n"
+            "把视频或视频文件直接发给我，我会自动下载到 Alist 目录：\n"
             f"{ALIST_MOUNT_PATH}/YYYY-MM-DD/文件名\n\n"
-            "支持：video、mp4/mkv/mov/webm/avi 等视频文件。"
+            "支持：video、mp4/mkv/mov/webm/avi 等视频文件。\n"
+            f"白名单状态：{white}"
         )
         return
 
@@ -131,7 +135,7 @@ async def handler(event):
     if not looks_like_video(file_name, mime_type):
         return
 
-    async with _download_lock:
+    async def run_download():
         day_dir = SAVE_ROOT / datetime.now().strftime("%Y-%m-%d")
         day_dir.mkdir(parents=True, exist_ok=True)
         target = unique_path(day_dir, file_name)
@@ -140,11 +144,13 @@ async def handler(event):
 
         status = await event.reply(f"开始下载：{target.name}")
         try:
-            await download_via_backend(event, target, status)
+            await download_via_mtproto(event, target, status)
             if not target.exists() or target.stat().st_size == 0:
                 raise RuntimeError("download produced empty file")
             size_mb = round(target.stat().st_size / 1024 / 1024, 2)
-            await status.edit(f"已入库 ✅\n文件：{target.name}\n大小：{size_mb} MB\nAlist 路径：{alist_path}")
+            await status.edit(
+                f"已入库 ✅\n文件：{target.name}\n大小：{size_mb} MB\nAlist 路径：{alist_path}"
+            )
         except Exception as e:
             if target.exists():
                 try:
@@ -153,22 +159,25 @@ async def handler(event):
                     pass
             await status.edit(f"下载失败 ❌\n{e}")
 
+    if POLL_LOCK_ENABLED:
+        async with _download_lock:
+            await run_download()
+    else:
+        await run_download()
+
 
 async def main():
-    await user.start()
-    if not await user.is_user_authorized():
-        raise RuntimeError("user session is not authorized")
     await bot.start(bot_token=BOT_TOKEN)
-    bot_me = await bot.get_me()
-    user_me = await user.get_me()
-    print(json.dumps({
-        "bot_id": bot_me.id,
-        "bot_username": bot_me.username,
-        "user_id": user_me.id,
-        "user_phone": user_me.phone,
-        "save_root": str(SAVE_ROOT),
-        "alist_mount": ALIST_MOUNT_PATH,
-    }, ensure_ascii=False))
+    me = await bot.get_me()
+    print(
+        {
+            "bot_id": me.id,
+            "bot_username": me.username,
+            "save_root": str(SAVE_ROOT),
+            "alist_mount": ALIST_MOUNT_PATH,
+            "allowed_chat_ids": sorted(ALLOWED_CHAT_IDS),
+        }
+    )
     await bot.run_until_disconnected()
 
 
