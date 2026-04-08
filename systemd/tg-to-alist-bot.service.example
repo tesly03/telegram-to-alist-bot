@@ -1,0 +1,21 @@
+[Unit]
+Description=Telegram to Alist Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/telegram-to-alist-bot
+ExecStart=/opt/telegram-to-alist-bot/.venv/bin/python /opt/telegram-to-alist-bot/scripts/tg_to_alist_bot.py
+Restart=always
+RestartSec=5
+Environment=TG_ALIST_BOT_TOKEN=your_bot_token_here
+Environment=TG_ALIST_API_ID=123456
+Environment=TG_ALIST_API_HASH=your_api_hash_here
+Environment=TG_ALIST_SAVE_ROOT=/opt/alist/data/temp/tg-videos
+Environment=TG_ALIST_MOUNT_PATH=/本地/tg-videos
+Environment=TG_ALIST_BOT_SESSION=/opt/telegram-to-alist-bot/data/telethon-bot
+Environment=TG_ALIST_USER_SESSION=/opt/telegram-to-alist-bot/data/telethon-user
+
+[Install]
+WantedBy=multi-user.target
