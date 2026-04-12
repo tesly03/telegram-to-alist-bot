@@ -98,6 +98,25 @@ pip install -r requirements.txt
 bash install.sh
 ```
 
+### 2.5 一键卸载
+
+仓库内已提供卸载脚本：
+
+```bash
+bash uninstall.sh
+```
+
+默认会：
+- 停止并删除 systemd service
+- 删除项目目录
+- 删除 Bot 下载的视频目录
+
+如果你只想卸载程序，**保留已下载视频**：
+
+```bash
+KEEP_DATA=true bash uninstall.sh
+```
+
 ### 3. 配置环境变量
 
 复制示例文件：
